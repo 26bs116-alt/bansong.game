@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>반송중학교 → 반송큰시장 최단거리 챌린지</title>
+  <style>
+    * { box-sizing: border-box; font-family: 'Malgun Gothic', sans-serif; }
+    body {
+      margin: 0; padding: 20px; background: #111827; color: #f9fafb;
+      display: flex; flex-direction: column; align-items: center;
+    }
+    h1 { margin: 0 0 8px; font-size: 22px; color: #fbbf24; }
+    .subtitle { margin: 0 0 16px; font-size: 13px; color: #9ca3af; text-align: center; }
+    .container { display: flex; gap: 20px; max-width: 1200px; width: 100%; flex-wrap: wrap; justify-content: center; }
+    
+    /* 지도 뷰포트 */
+    .map-viewport {
+      position: relative; width: 760px; max-width: 100%; height: 550px;
+      border: 3px solid #374151; border-radius: 10px; overflow: hidden;
+      background: #1f2937; flex-shrink: 0; touch-action: none;
+    }
+    /* 실제 확대/축소/이동되는 레이어 */
+    .map-stage {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      transform-origin: 0 0;
+    }
+    #mapImage {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+      pointer-events: none; user-select: none; -webkit-user-drag: none;
+    }
+    #drawCanvas {
+      position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+      cursor: crosshair; touch-action: none;
+    }
+    #drawCanvas.pan-mode { cursor: grab; }
+    #drawCanvas.pan-mode:active { cursor: grabbing; }
+
+    /* 지도 위 확대/축소 플로팅 컨트롤 */
+    .zoom-controls {
+      position: absolute; top: 12px; right: 12px; z-index: 10;
+      display: flex; flex-direction: column; gap: 6px;
+      background: rgba(17, 24, 39, 0.85); padding: 6px; border-radius: 8px;
+      border: 1px solid #4b5563;
+    }
+    .zoom-btn {
+      width: 34px; height: 34px; border: none; border-radius: 6px;
+      background: #374151; color: #fff; font-size: 16px; font-weight: bold;
+      cursor: pointer;
+    }
+    .zoom-btn:hover { background: #4b5563; }
+    .zoom-level {
+      font-size: 11px; text-align: center; color: #fbbf24; font-weight: bold;
+    }
+
+    /* 우측 컨트롤 패널 */
+    .panel {
+      flex: 1; min-width: 300px; background: #1f2937; padding: 18px; border-radius: 10px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      border: 1px solid #374151;
+    }
+    .timer-box {
+      text-align: center; background: #111827; padding: 12px;
+      border-radius: 8px; border: 2px solid #ef4444; margin-bottom: 10px;
+    }
+    #timer { font-size: 36px; font-weight: bold; color: #ef4444; }
+    
+    .upload-btn {
+      display: block; text-align: center; padding: 10px; background: #4f46e5;
+      color: #fff; border-radius: 6px; cursor: pointer; font-size: 13.5px;
+      font-weight: bold; margin-bottom: 10px;
+    }
+    .upload-btn:hover { background: #4338ca; }
+
+    .start-btn {
+      width: 100%; padding: 12px; font-size: 16px; font-weight: bold; border: none;
+      border-radius: 6px; background: #f59e0b; color: #111; cursor: pointer;
+      margin-bottom: 10px;
+    }
+    .start-btn:disabled { background: #4b5563; color: #9ca3af; cursor: not-allowed; }
+
+    .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .tool-btn {
+      flex: 1 1 45%; padding: 9px; border: none; border-radius: 6px;
+      font-weight: bold; cursor: pointer; background: #374151; color: #fff;
+      font-size: 13px;
+    }
+    .tool-btn.active { background: #3b82f6; }
+    .tool-btn.clear { background: #6b7280; }
+
+    .rules {
+      background: #111827; padding: 12px; border-radius: 8px; font-size: 12.5px;
+      line-height: 1.5; margin-bottom: 12px; max-height: 185px; overflow-y: auto;
+      border-left: 4px solid #fbbf24;
+    }
+    .rules h3 { margin: 0 0 6px; color: #fbbf24; font-size: 14px; }
+    .rules ul { margin: 0; padding-left: 16px; }
+
+    .answer-box { display: flex; flex-direction: column; gap: 8px; }
+    input[type="number"] {
+      padding: 12px; font-size: 16px; border-radius: 6px; border: none;
+      text-align: center; font-weight: bold;
+    }
+    .submit-btn {
+      padding: 14px; font-size: 17px; font-weight: bold; border: none;
+      border-radius: 6px; background: #10b981; color: #fff; cursor: pointer;
+    }
+    .submit-btn:disabled { background: #4b5563; cursor: not-allowed; }
+    #result {
+      margin-top: 8px; padding: 10px; border-radius: 6px;
+      font-size: 13px; text-align: center; display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>🚨 반송중학교 → 반송큰시장 최단거리 게임</h1>
+  <p class="subtitle">한 손가락으로 지도를 이동하고, 두 손가락으로 확대·축소하세요! 그릴 때는 ✏️ 연필 버튼을 누르세요.</p>
+
+  <div class="container">
+    <div class="map-viewport" id="viewport">
+      <!-- 확대/축소 버튼 -->
+      <div class="zoom-controls">
+        <button class="zoom-btn" onclick="changeZoom(0.25)" title="확대">+</button>
+        <div class="zoom-level" id="zoomLabel">100%</div>
+        <button class="zoom-btn" onclick="changeZoom(-0.25)" title="축소">−</button>
+        <button class="zoom-btn" onclick="resetView()" title="원래 크기" style="font-size:12px;">↺</button>
+      </div>
+
+      <div class="map-stage" id="mapStage">
+        <img id="mapImage" src="image_2a80bc.jpg" alt="지도 사진 불러오기 버튼을 눌러 이미지를 선택하세요">
+        <canvas id="drawCanvas" class="pan-mode" width="760" height="550"></canvas>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div>
+        <div class="timer-box">
+          <div style="font-size:12px; color:#fca5a5;">남은 제한시간</div>
+          <div id="timer">60.0초</div>
+        </div>
+
+        <label for="mapUpload" class="upload-btn">🖼️ 지도 사진 직접 불러오기</label>
+        <input type="file" id="mapUpload" accept="image/*" style="display:none;">
+
+        <button class="start-btn" id="startBtn" onclick="startGame()">▶ 게임 시작 (타이머 작동)</button>
+
+        <div class="tools">
+          <button class="tool-btn active" id="panBtn" onclick="setTool('pan')">✋ 지도 이동</button>
+          <button class="tool-btn" id="pencilBtn" onclick="setTool('pencil')">✏️ 연필</button>
+          <button class="tool-btn" id="eraserBtn" onclick="setTool('eraser')">🧽 지우개</button>
+          <button class="tool-btn clear" onclick="clearCanvas()">🗑 전체 지우기</button>
+        </div>
+
+        <div class="rules">
+          <h3>⚠️ 최단거리 계산 조건</h3>
+          <ul id="ruleList">
+            <li>게임 시작 버튼을 누르면 매 판 다른 <b>우회 및 보정 거리</b>가 공개됩니다!</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="answer-box">
+        <label style="font-size:13px; color:#d1d5db;">계산한 최단거리 (정확한 'm' 입력)</label>
+        <input type="number" id="answerInput" placeholder="예: 842" disabled>
+        <button class="submit-btn" id="submitBtn" onclick="submitAnswer()" disabled>✅ 정답 제출</button>
+        <div id="result"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const viewport = document.getElementById('viewport');
+  const mapStage = document.getElementById('mapStage');
+  const canvas = document.getElementById('drawCanvas');
+  const ctx = canvas.getContext('2d');
+
+  let isDrawing = false;
+  let isPanning = false;
+  let isPinching = false;
+  let tool = 'pan'; // 기본 모드를 '지도 이동'으로 설정 (한 손가락 이동)
+  let timeLeft = 60.0;
+  let timerInterval = null;
+  let gameActive = false;
+  let secretAnswer = 0;
+
+  // 내 컴퓨터에서 지도 사진 직접 불러오기
+  document.getElementById('mapUpload').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      document.getElementById('mapImage').src = event.target.result;
+      resetView();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // 확대/축소 & 이동 상태
+  let scale = 1;
+  let translateX = 0;
+  let translateY = 0;
+  let startPanX = 0;
+  let startPanY = 0;
+
+  // 두 손가락 핀치 줌 상태
+  let initialPinchDist = 0;
+  let initialPinchScale = 1;
+  let lastPinchCenterX = 0;
+  let lastPinchCenterY = 0;
+
+  function applyTransform() {
+    const maxOffsetX = 0;
+    const minOffsetX = viewport.clientWidth - viewport.clientWidth * scale;
+    const maxOffsetY = 0;
+    const minOffsetY = viewport.clientHeight - viewport.clientHeight * scale;
+
+    translateX = Math.min(maxOffsetX, Math.max(minOffsetX, translateX));
+    translateY = Math.min(maxOffsetY, Math.max(minOffsetY, translateY));
+
+    mapStage.style.transform = `translate(${translateX}px, ${translateY}px) scale(${scale})`;
+    document.getElementById('zoomLabel').textContent = `${Math.round(scale * 100)}%`;
+  }
+
+  function changeZoom(delta, centerX = viewport.clientWidth / 2, centerY = viewport.clientHeight / 2) {
+    const newScale = Math.min(4, Math.max(1, scale + delta));
+    if (newScale === scale) return;
+
+    const ratio = newScale / scale;
+    translateX = centerX - (centerX - translateX) * ratio;
+    translateY = centerY - (centerY - translateY) * ratio;
+    scale = newScale;
+    applyTransform();
+  }
+
+  function resetView() {
+    scale = 1;
+    translateX = 0;
+    translateY = 0;
+    applyTransform();
+  }
+
+  // 마우스 휠 / 노트북 터치패드 확대·축소
+  viewport.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const mouseY = e.clientY - rect.top;
+    const zoomStep = e.ctrlKey ? -e.deltaY * 0.01 : (e.deltaY < 0 ? 0.2 : -0.2);
+    changeZoom(zoomStep, mouseX, mouseY);
+  }, { passive: false });
+
+  // 도구 전환
+  function setTool(selected) {
+    tool = selected;
+    document.getElementById('panBtn').classList.toggle('active', tool === 'pan');
+    document.getElementById('pencilBtn').classList.toggle('active', tool === 'pencil');
+    document.getElementById('eraserBtn').classList.toggle('active', tool === 'eraser');
+    canvas.classList.toggle('pan-mode', tool === 'pan');
+  }
+
+  function clearCanvas() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  // 캔버스 실제 픽셀 비율까지 고려한 정확한 좌표 계산
+  function getCanvasPos(clientX, clientY) {
+    const rect = viewport.getBoundingClientRect();
+    const scaleX = canvas.width / viewport.clientWidth;
+    const scaleY = canvas.height / viewport.clientHeight;
+    return {
+      x: ((clientX - rect.left - translateX) / scale) * scaleX,
+      y: ((clientY - rect.top - translateY) / scale) * scaleY
+    };
+  }
+
+  // 두 손가락 거리 및 중심점 계산
+  function getTouchDistance(t1, t2) {
+    return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+  }
+
+  function getTouchCenter(t1, t2) {
+    const rect = viewport.getBoundingClientRect();
+    return {
+      x: (t1.clientX + t2.clientX) / 2 - rect.left,
+      y: (t1.clientY + t2.clientY) / 2 - rect.top
+    };
+  }
+
+  // ===== 터치 이벤트 (한 손가락: 지도 이동 또는 그리기, 두 손가락: 핀치 줌+이동) =====
+  canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (e.touches.length === 2) {
+      isDrawing = false;
+      isPanning = false;
+      isPinching = true;
+      initialPinchDist = getTouchDistance(e.touches[0], e.touches[1]);
+      initialPinchScale = scale;
+      const center = getTouchCenter(e.touches[0], e.touches[1]);
+      lastPinchCenterX = center.x;
+      lastPinchCenterY = center.y;
+      ctx.beginPath();
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      if (tool === 'pan') {
+        isPanning = true;
+        startPanX = t.clientX - translateX;
+        startPanY = t.clientY - translateY;
+      } else {
+        isDrawing = true;
+        drawAt(t.clientX, t.clientY, true);
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (isPinching && e.touches.length === 2) {
+      const currentDist = getTouchDistance(e.touches[0], e.touches[1]);
+      const center = getTouchCenter(e.touches[0], e.touches[1]);
+
+      translateX += center.x - lastPinchCenterX;
+      translateY += center.y - lastPinchCenterY;
+
+      const targetScale = Math.min(4, Math.max(1, initialPinchScale * (currentDist / initialPinchDist)));
+      const ratio = targetScale / scale;
+      translateX = center.x - (center.x - translateX) * ratio;
+      translateY = center.y - (center.y - translateY) * ratio;
+      scale = targetScale;
+
+      lastPinchCenterX = center.x;
+      lastPinchCenterY = center.y;
+      applyTransform();
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      const t = e.touches[0];
+      if (isPanning) {
+        translateX = t.clientX - startPanX;
+        translateY = t.clientY - startPanY;
+        applyTransform();
+      } else if (isDrawing) {
+        drawAt(t.clientX, t.clientY, false);
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', (e) => {
+    if (e.touches.length < 2) isPinching = false;
+    if (e.touches.length === 0) {
+      isPanning = false;
+      isDrawing = false;
+      ctx.beginPath();
+    }
+  });
+
+  // ===== 마우스 / 노트북 터치패드 이벤트 =====
+  canvas.addEventListener('mousedown', (e) => {
+    if (tool === 'pan') {
+      isPanning = true;
+      startPanX = e.clientX - translateX;
+      startPanY = e.clientY - translateY;
+      return;
+    }
+    isDrawing = true;
+    drawAt(e.clientX, e.clientY, true);
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (isPanning) {
+      translateX = e.clientX - startPanX;
+      translateY = e.clientY - startPanY;
+      applyTransform();
+      return;
+    }
+    if (isDrawing) drawAt(e.clientX, e.clientY, false);
+  });
+
+  window.addEventListener('mouseup', () => {
+    isPanning = false;
+    isDrawing = false;
+    ctx.beginPath();
+  });
+
+  function drawAt(clientX, clientY, isStart) {
+    const pos = getCanvasPos(clientX, clientY);
+    if (tool === 'pencil') {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = '#ff2a2a';
+      ctx.lineWidth = Math.max(2, 4 / scale);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+    } else {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineWidth = Math.max(10, 22 / scale);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+    }
+    if (isStart) {
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y);
+      ctx.lineTo(pos.x + 0.1, pos.y + 0.1);
+      ctx.stroke();
+    } else {
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+    }
+  }
+
+  // 게임 시작 & 최단거리 조건 생성
+  function startGame() {
+    clearInterval(timerInterval);
+    clearCanvas();
+    resetView();
+    timeLeft = 60.0;
+    gameActive = true;
+
+    document.getElementById('result').style.display = 'none';
+    document.getElementById('answerInput').disabled = false;
+    document.getElementById('submitBtn').disabled = false;
+    document.getElementById('answerInput').value = '';
+    document.getElementById('startBtn').disabled = true;
+
+    const baseDist = Math.floor(Math.random() * 80) + 680;
+    const crossingDetour = Math.floor(Math.random() * 35) + 42;
+    const uphillDetour = Math.floor(Math.random() * 25) + 27;
+    const alleyDetour = Math.floor(Math.random() * 40) + 33;
+    const marketDetour = Math.floor(Math.random() * 20) + 18;
+
+    secretAnswer = baseDist + crossingDetour + uphillDetour + alleyDetour + marketDetour;
+
+    document.getElementById('ruleList').innerHTML = `
+      <li><b>출발:</b> 반송중학교 정문 → <b>도착:</b> 반송큰시장</li>
+      <li>기본 도로 거리 기준: 약 <b>${baseDist}m</b></li>
+      <li>윗반송역 앞 횡단보도 우회: <b>+${crossingDetour}m</b></li>
+      <li>꼬꼬네분식 / 태경산장빌라 경사로 굴곡: <b>+${uphillDetour}m</b></li>
+      <li>글로리할인마트 ~ 새마을금고 골목 통제 우회: <b>+${alleyDetour}m</b></li>
+      <li>반송큰시장 진입 직전 구간 우회: <b>+${marketDetour}m</b></li>
+      <li><i>※ 모든 골목 코너 및 실제 보행 동선 기준, 소수점 버림!</i></li>
+    `;
+
+    timerInterval = setInterval(() => {
+      timeLeft -= 0.1;
+      if (timeLeft <= 0) {
+        timeLeft = 0;
+        endGame(false, "⏰ 시간 초과! 1분이 지났습니다. (실패)");
+      }
+      document.getElementById('timer').textContent = timeLeft.toFixed(1) + '초';
+    }, 100);
+  }
+
+  // 정답 제출
+  function submitAnswer() {
+    if (!gameActive) return;
+    const val = parseInt(document.getElementById('answerInput').value, 10);
+    if (isNaN(val)) {
+      alert('최단거리(숫자)를 입력해주세요!');
+      return;
+    }
+
+    if (val === secretAnswer) {
+      endGame(true, `🎉 대단합니다! 1분 안에 정확한 최단거리(${secretAnswer}m)를 맞췄습니다!`);
+    } else {
+      const diff = Math.abs(val - secretAnswer);
+      endGame(false, `❌ 오답! 입력값: ${val}m / 실제 최단거리: ${secretAnswer}m (오차: ${diff}m)`);
+    }
+  }
+
+  function endGame(isWin, message) {
+    clearInterval(timerInterval);
+    gameActive = false;
+    document.getElementById('answerInput').disabled = true;
+    document.getElementById('submitBtn').disabled = true;
+    document.getElementById('startBtn').disabled = false;
+    document.getElementById('startBtn').textContent = '↻ 다시 도전하기';
+
+    const res = document.getElementById('result');
+    res.style.display = 'block';
+    res.style.background = isWin ? '#065f46' : '#7f1d1d';
+    res.textContent = message;
+  }
+</script>
+</body>
+</html>
